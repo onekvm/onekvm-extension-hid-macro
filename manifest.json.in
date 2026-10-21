@@ -1,0 +1,110 @@
+{
+  "manifest_version": 1,
+  "id": "hid-macro",
+  "version": "@VERSION@",
+  "api_version": 2,
+  "architecture": "@ARCH@",
+  "kind": "service",
+  "author": "OneKVM",
+  "entrypoint": "bin/onekvm-extension-hid-macro",
+  "permissions": [],
+  "capabilities": [
+    "hid"
+  ],
+  "default_enabled": true,
+  "i18n": {
+    "default": {
+      "name": "HID Macros",
+      "description": "Record, edit, and replay keyboard and mouse actions. Supports script import/export and Flipper Zero BadUSB commands."
+    },
+    "zh": {
+      "name": "HID 宏",
+      "description": "录制、编辑和回放键盘鼠标操作，支持宏脚本导入导出和 Flipper Zero BadUSB 指令。"
+    },
+    "zh-TW": {
+      "name": "HID 巨集",
+      "description": "錄製、編輯和重播鍵盤滑鼠操作，支援巨集指令碼匯入匯出和 Flipper Zero BadUSB 指令。"
+    }
+  },
+  "icon": {
+    "source": "lucide",
+    "name": "keyboard"
+  },
+  "page": {"title": "HID Macros", "renderer": "vue", "entrypoint": "web/page.js", "icon": {"source": "lucide", "name": "keyboard"}},
+  "toolbox": {
+    "items": [
+      {
+        "id": "scripts",
+        "title": "HID Macros",
+        "subtitle": "Record, edit, and replay keyboard and mouse actions",
+        "i18n": {
+          "default": {
+            "title": "HID Macros",
+            "subtitle": "Record, edit, and replay keyboard and mouse actions"
+          },
+          "zh": {
+            "title": "HID 宏",
+            "subtitle": "录制、编辑和回放键鼠操作"
+          },
+          "zh-TW": {
+            "title": "HID 巨集",
+            "subtitle": "錄製、編輯和重播鍵鼠操作"
+          }
+        },
+        "icon": {
+          "source": "lucide",
+          "name": "keyboard"
+        },
+        "order": 10,
+        "presentation": "window",
+        "size": {
+          "width": 560,
+          "height": 520
+        },
+        "view": {
+          "renderer": "vue",
+          "entrypoint": "web/scripts.js"
+        }
+      }
+    ]
+  },
+  "controller": {
+    "runtime": "executable",
+    "entrypoint": "bin/onekvm-extension-hid-macro",
+    "arguments": [
+      "--controller"
+    ],
+    "timeout_seconds": 30
+  },
+  "methods": {
+    "list_scripts": {},
+    "import_script": {},
+    "download_script": {},
+    "delete_script": {},
+    "validate_script": {},
+    "run_script": {},
+    "run_status": {},
+    "stop_run": {},
+    "continue_run": {}
+  },
+  "settings_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "secret_fields": [],
+  "resource_limits": {
+    "memory_max": "24M",
+    "cpu_quota": "25%",
+    "tasks_max": 32,
+    "limit_nofile": 128
+  },
+  "healthcheck": {
+    "type": "exec",
+    "command": [
+      "bin/onekvm-extension-hid-macro",
+      "--health"
+    ],
+    "timeout_seconds": 5
+  }
+}
