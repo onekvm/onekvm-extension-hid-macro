@@ -1,7 +1,7 @@
 SUMMARY = "OneKVM Flipper BadUSB HID macro extension"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=8a5a0a588995e3e2c2bfa68f5413df57"
-PR = "r0"
+PR = "r1"
 ONEKVM_COMPONENT_GIT_URI ??= "git://github.com/onekvm/onekvm-extension-hid-macro.git;protocol=https;branch=main"
 ONEKVM_COMPONENT_SRCREV ??= ""
 SRC_URI = "${ONEKVM_COMPONENT_GIT_URI}"
