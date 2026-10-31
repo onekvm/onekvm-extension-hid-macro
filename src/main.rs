@@ -85,6 +85,15 @@ fn worker_call(method: &str, request: &Value) -> Result<Value, String> {
 }
 fn controller_method(root: &Path, method: &str, request: &Value) -> Result<Value, String> {
     match method {
+        "recording_layout" => {
+            let core = core::Core::new()?;
+            let request = json!({"characters": "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;'`,./", "requirements": []});
+            core.post("prepare", &request).or_else(|_| {
+                // Named keys remain portable even when this layout cannot map
+                // every printable candidate. Other usages retain raw reports.
+                core.post("prepare", &json!({"characters": "", "requirements": []}))
+            })
+        }
         "stop_run" | "continue_run" => worker_call(method, request),
         "run_status" => {
             let status = load_status(root)?;

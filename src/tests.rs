@@ -431,3 +431,29 @@ fn preflight_rejects_rollover_and_combined_delay_before_execution() {
         assert!(engine::validate(&script, &snapshot(), "preflight.txt").is_err());
     }
 }
+
+#[test]
+fn acquisition_failure_is_not_attributed_to_the_first_script_line() {
+    let core = MockCore::new(Some("acquire"));
+    let script = parser::parse("switch.txt", b"SCROLLLOCK\nDELAY 100\nSCROLLLOCK\n").unwrap();
+    let error = engine::prepare(&core.core, &script, true, "test-ticket").unwrap_err();
+    assert!(error.contains("unable to acquire HID control"));
+    assert!(!error.contains("line 1"));
+}
+
+#[test]
+fn standard_recording_replays_key_holds_drag_and_wheel_without_stuck_state() {
+    let core = MockCore::new(None);
+    let d = Directory::new();
+    let task = task(&d);
+    let script = parser::parse("recording.txt", b"HOLD SHIFT\nHOLD a\nDELAY 25\nRELEASE a\nRELEASE SHIFT\nHOLD LEFTCLICK\nMOUSE_MOVE 3 -2\nMOUSE_SCROLL 1\nRELEASE LEFTCLICK\n").unwrap();
+    engine::validate(&script, &snapshot(), "recording.txt").unwrap();
+    engine::run(core.core.clone(), script, snapshot(), task.clone());
+    assert_eq!(task.status().state, "completed");
+    let reports = core.reports();
+    assert!(reports.iter().any(|(r, _)| r["modifiers"] == 2 && r["keys"] == json!([4])));
+    assert!(reports.iter().any(|(r, _)| r["buttons"] == 1 && r["x"] == 3 && r["y"] == -2));
+    assert!(reports.iter().any(|(r, _)| r["buttons"] == 1 && r["wheel"] == 1));
+    assert_eq!(reports.last().unwrap().0["buttons"], 0);
+    assert_eq!(core.releases(), 1);
+}

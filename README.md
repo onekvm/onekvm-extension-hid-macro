@@ -28,7 +28,13 @@ banner shows recording counts and Stop; stopping restores the tool and opens
 the captured script for editing. Recording requires this browser tab to remain
 running; device-owned playback does not.
 
-Recorded scripts use three OneKVM extensions to the Flipper syntax:
+Recording uses Flipper BadUSB `HOLD`/`RELEASE`, `DELAY`, `MOUSE_MOVE` and
+`MOUSE_SCROLL` commands for supported keyboard and relative mouse input. Character
+keys use Core's current keyboard layout. Right-side modifiers, unmapped usages,
+extra mouse buttons or more than five simultaneous holds retain the recording's
+raw keyboard and relative mouse states for lossless playback.
+Absolute mouse coordinates use a OneKVM extension because Flipper's baseline
+only supports relative movement. Raw recordings remain supported through:
 `HID_KEYBOARD modifiers [usage ...]`, `HID_MOUSE buttons x y wheel`, and
 `MOUSE_MOVE_ABSOLUTE buttons x y`. These reproduce raw HID states without assuming a
 keyboard layout; all report values are decimal. `MOUSE_MOVE_ABSOLUTE` requires a Core
@@ -103,8 +109,8 @@ part of this compatibility target.
 ## Build and install
 
 Use `oe-recipes` as a kas layer with the distro's component source mapping.
-Build `onekvm-extension-hid-macro` with `onekvm-distro/scripts/kas.sh` and
-BitBake `package_write_ipk`. Install the application IPK through the extension
+Build with `ONEKVM_DEBUG_WORKTREES=onekvm-extension-hid-macro make build extension hid-macro`
+from `onekvm-distro`. Install the application IPK through the extension
 host. This version requires host `>= 0.1.0-r32`, Core `>= 0.1.0-r115` and UI
 `>= 0.1.0-r67` with the shared owned-window and recording-banner API for recording,
 dynamic window sizing, and absolute-mouse replay. Those Core/UI

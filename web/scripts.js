@@ -46,6 +46,56 @@
     }
     return commands
   }
+  // Convert whole recordings so an unsupported chord can keep its exact raw
+  // states without mixing raw reports with partially held BadUSB keys.
+  function badusbRecording(lines, mapping) {
+    const names = new Map([
+      [0x28, 'ENTER'], [0x29, 'ESC'], [0x2a, 'BACKSPACE'], [0x2b, 'TAB'],
+      [0x2c, 'SPACE'], [0x39, 'CAPSLOCK'], [0x46, 'PRINTSCREEN'],
+      [0x47, 'SCROLLLOCK'], [0x48, 'PAUSE'], [0x49, 'INSERT'],
+      [0x4a, 'HOME'], [0x4b, 'PAGEUP'], [0x4c, 'DELETE'], [0x4d, 'END'],
+      [0x4e, 'PAGEDOWN'], [0x4f, 'RIGHT'], [0x50, 'LEFT'],
+      [0x51, 'DOWN'], [0x52, 'UP'], [0x53, 'NUMLOCK'], [0x65, 'MENU'],
+    ])
+    for (let f = 1; f <= 24; f++) names.set(f <= 12 ? 0x39 + f : 0x5b + f, `F${f}`)
+    for (const [character, reports] of Object.entries(mapping || {})) {
+      const normal = reports.normal
+      if (normal?.length && normal[0].modifiers === 0 && normal[0].keys?.length === 1 &&
+          normal.slice(1).every(report => report.modifiers === 0 && report.keys?.every(key => key === 0))) {
+        if (!names.has(normal[0].keys[0])) names.set(normal[0].keys[0], character)
+      }
+    }
+    const modifiers = ['CTRL', 'SHIFT', 'ALT', 'GUI']
+    const buttons = ['LEFTCLICK', 'RIGHTCLICK', 'MIDDLECLICK']
+    let keyboard = []
+    let mouse = []
+    const converted = []
+    const update = (previous, next) => {
+      converted.push(...previous.filter(key => !next.includes(key)).reverse().map(key => `RELEASE ${key}`))
+      converted.push(...next.filter(key => !previous.includes(key)).map(key => `HOLD ${key}`))
+    }
+    for (const line of lines) {
+      const [verb, ...values] = line.split(' ')
+      if (verb === 'HID_KEYBOARD') {
+        const [bits, ...keys] = values.map(Number)
+        if (bits & 0xf0 || keys.some(key => !names.has(key))) return lines
+        const next = [...modifiers.filter((_, bit) => bits & 1 << bit), ...keys.map(key => names.get(key))]
+        if (next.length + mouse.length > 5) return lines
+        update(keyboard, next)
+        keyboard = next
+      } else if (verb === 'HID_MOUSE') {
+        const [bits, x, y, wheel] = values.map(Number)
+        if (bits & ~7) return lines
+        const next = buttons.filter((_, bit) => bits & 1 << bit)
+        if (next.length + keyboard.length > 5) return lines
+        update(mouse, next)
+        mouse = next
+        if (x || y) converted.push(`MOUSE_MOVE ${x} ${y}`)
+        if (wheel) converted.push(`MOUSE_SCROLL ${wheel}`)
+      } else converted.push(line)
+    }
+    return converted
+  }
   const BADUSB_SYNTAX_URL = 'https://github.com/flipperdevices/flipperzero-firmware/blob/7f0b6e1c14431708cfde75ae1ba13df59e868041/documentation/file_formats/BadUsbScriptFormat.md'
   const MacroEditor = defineComponent({
     props: ['filename', 'source', 'lockedName', 'saving', 'hint', 'save', 'cancel', 'setFilename', 'setSource'],
@@ -203,6 +253,7 @@
         const recordOpen = ref(false)
         const keepMovement = ref(true)
         const recording = ref(false)
+        const startingRecording = ref(false)
         const recordCount = ref(0)
         const recordedCommandCount = ref(0)
         const busy = computed(() => ['running', 'waiting-for-user'].includes(status.value.state))
@@ -220,6 +271,7 @@
         let lastMouseButtons = 0
         let pendingRelative = []
         let pendingAbsolute = null
+        let recordingMapping = {}
         const confirmations = new Set()
         const describe = value => value instanceof Error ? value.message : String(value)
         async function refresh() {
@@ -312,7 +364,7 @@
           if (alive) {
             editorScript.value = null
             draftName.value = newFilename()
-            draftSource.value = `${recordedLines.join('\n')}\n`
+            draftSource.value = `${badusbRecording(recordedLines, recordingMapping).join('\n')}\n`
             recordOpen.value = false
             editorOpen.value = true
           }
@@ -365,9 +417,18 @@
           error.value = ''
           recordOpen.value = true
         }
-        function startRecording() {
-          if (busy.value || recording.value) return
+        async function startRecording() {
+          if (busy.value || recording.value || startingRecording.value) return
           if (typeof host.subscribeHIDReports !== 'function' || typeof host.showRecordingStatus !== 'function' || !MiniWindow) { error.value = editorText('recordUnavailable'); return }
+          startingRecording.value = true
+          try {
+            const snapshot = await host.invoke('recording_layout')
+            if (!alive || !recordOpen.value || busy.value) return
+            recordingMapping = snapshot.mapping || {}
+          } catch (failure) {
+            if (alive) error.value = describe(failure)
+            return
+          } finally { startingRecording.value = false }
           recordedLines = ['REM Recorded by OneKVM HID Macros']
           recordedLength = recordedLines[0].length
           lastReportAt = null
@@ -569,7 +630,7 @@
               ]),
               h('div', { class: 'hid-macro-editor-actions' }, [
                 h(NButton, { onClick: () => { recordOpen.value = false } }, { default: () => editorText('cancel') }),
-                h(NButton, { type: 'primary', onClick: startRecording }, { icon: () => h(icons.Circle, { size: 12, fill: 'currentColor', 'aria-hidden': 'true' }), default: () => editorText('startRecording') }),
+                h(NButton, { type: 'primary', loading: startingRecording.value, onClick: startRecording }, { icon: () => h(icons.Circle, { size: 12, fill: 'currentColor', 'aria-hidden': 'true' }), default: () => editorText('startRecording') }),
               ]),
             ]),
           }),

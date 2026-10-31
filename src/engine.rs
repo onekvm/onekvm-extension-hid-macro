@@ -120,6 +120,9 @@ pub fn prepare(
 ) -> Result<Value, String> {
     core.post(if acquire { "acquire" } else { "prepare" }, &json!({ "characters": script.characters,
         "requirements": script.requirements, "identity": script.identity, "operator_ticket": operator_ticket })).map_err(|error| {
+        if acquire {
+            return format!("{}: unable to acquire HID control: {error}", script.filename);
+        }
         let line = script.lines.iter().find(|line| match &line.operation {
             Command::String(text, _) => text.chars().any(|c| error.contains(&format!("{c:?}"))),
             Command::Chord(_, Some(Key::Character(c))) | Command::SysRq(Key::Character(c)) | Command::Globe(Key::Character(c)) | Command::Hold(Held::Key(Key::Character(c))) | Command::Release(Held::Key(Key::Character(c))) => error.contains(&format!("{c:?}")),

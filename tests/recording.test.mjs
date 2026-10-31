@@ -25,6 +25,7 @@ assert.ok(tool)
 let imported
 let minimized = false
 let activity = null
+let mapping = { a: { normal: [{ modifiers: 0, keys: [4] }, { modifiers: 0, keys: [] }] } }
 const host = {
   presentation: { value: 'fullscreen' },
   showRecordingStatus: value => { activity = value; minimized = true; return () => { minimized = false; activity = null } },
@@ -34,6 +35,7 @@ const host = {
     if (method === 'import_script') { imported = payload; return { validation: { valid: true } } }
     if (method === 'list_scripts') return { scripts: [] }
     if (method === 'run_status') return { state: 'idle' }
+    if (method === 'recording_layout') return { mapping }
     throw new Error(`unexpected method ${method}`)
   },
 }
@@ -50,7 +52,7 @@ assert.ok(record)
 record.props.onClick()
 const start = find(render(), node => node.type === 'NButton' && node.children?.default?.() === 'Start recording')
 assert.ok(start)
-start.props.onClick()
+await start.props.onClick()
 assert.equal(minimized, true)
 listener(Uint8Array.of(1, 2, 4, 0, 0, 0, 0, 0), 1000)
 listener(Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0), 1060)
@@ -64,7 +66,7 @@ assert.equal(listener, null)
 assert.equal(minimized, false)
 const editor = find(render(), node => node.type === tool.component || node.type?.props?.includes?.('filename'))
 assert.ok(editor)
-assert.match(editor.props.source, /HID_KEYBOARD 2 4\nDELAY 60\nHID_KEYBOARD 0\nDELAY 30\nHID_MOUSE 1 5 -4 0\nDELAY 20\nMOUSE_MOVE_ABSOLUTE 0 32767 100/)
+assert.match(editor.props.source, /HOLD SHIFT\nHOLD a\nDELAY 60\nRELEASE a\nRELEASE SHIFT\nDELAY 30\nHOLD LEFTCLICK\nMOUSE_MOVE 5 -4\nDELAY 20\nMOUSE_MOVE_ABSOLUTE 0 32767 100/)
 await editor.props.save()
 assert.match(imported.filename, /^macro-.*\.txt$/)
 assert.match(Buffer.from(imported.content, 'base64').toString(), /MOUSE_MOVE_ABSOLUTE 0 32767 100/)
@@ -73,7 +75,7 @@ record.props.onClick()
 const movement = find(render(), node => node.type === 'NCheckbox')
 assert.ok(movement)
 movement.props.onUpdateChecked(false)
-find(render(), node => node.type === 'NButton' && node.children?.default?.() === 'Start recording').props.onClick()
+await find(render(), node => node.type === 'NButton' && node.children?.default?.() === 'Start recording').props.onClick()
 listener(Uint8Array.of(3, 0, 10, 0, 20, 0), 2000)
 listener(Uint8Array.of(3, 0, 30, 0, 40, 0), 2010)
 listener(Uint8Array.of(3, 1, 30, 0, 40, 0), 2020)
@@ -90,9 +92,9 @@ assert.ok(compact)
 assert.match(compact.props.source, /MOUSE_MOVE_ABSOLUTE 0 30 40\nMOUSE_MOVE_ABSOLUTE 1 30 40/)
 assert.match(compact.props.source, /MOUSE_MOVE_ABSOLUTE 1 35 45\nDELAY 10\nMOUSE_MOVE_ABSOLUTE 0 35 45/)
 assert.doesNotMatch(compact.props.source, /MOUSE_MOVE_ABSOLUTE 0 10 20/)
-assert.match(compact.props.source, /HID_MOUSE 0 4 2 0\nDELAY 10\nHID_MOUSE 0 5 3 0\nDELAY 10\nHID_MOUSE 1 0 0 0/)
+assert.match(compact.props.source, /MOUSE_MOVE 4 2\nDELAY 10\nMOUSE_MOVE 5 3\nDELAY 10\nHOLD LEFTCLICK/)
 record.props.onClick()
-find(render(), node => node.type === 'NButton' && node.children?.default?.() === 'Start recording').props.onClick()
+await find(render(), node => node.type === 'NButton' && node.children?.default?.() === 'Start recording').props.onClick()
 assert.equal(typeof textListener, 'function')
 textListener('hello\nworld', 3000)
 activity.stop()
@@ -103,8 +105,39 @@ assert.equal(activity, null)
 assert.equal(minimized, false)
 host.presentation.value = 'window'
 record.props.onClick()
-find(render(), node => node.type === 'NButton' && node.children?.default?.() === 'Start recording').props.onClick()
+await find(render(), node => node.type === 'NButton' && node.children?.default?.() === 'Start recording').props.onClick()
 assert.equal(minimized, true, 'desktop recording also uses the console status bar')
 activity.stop()
 assert.equal(activity, null)
-console.log('HID recording: shared status, counters, stop/restore, full path and compact click-position replay passed')
+
+async function capture(reports) {
+  record.props.onClick()
+  find(render(), node => node.type === 'NCheckbox').props.onUpdateChecked(true)
+  await find(render(), node => node.type === 'NButton' && node.children?.default?.() === 'Start recording').props.onClick()
+  reports.forEach((report, index) => listener(Uint8Array.from(report), 4000 + 25 * index))
+  activity.stop()
+  return find(render(), node => node.type?.props?.includes?.('filename')).props.source
+}
+const scroll = await capture([[1, 0, 0x47, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0]])
+assert.match(scroll, /HOLD SCROLLLOCK\nDELAY 25\nRELEASE SCROLLLOCK/)
+assert.doesNotMatch(scroll, /HID_KEYBOARD/)
+
+// Core's layout, rather than a US usage table, determines character names.
+mapping = { q: { normal: [{ modifiers: 0, keys: [4] }, { modifiers: 0, keys: [] }] } }
+assert.match(await capture([[1, 0, 4, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0]]), /HOLD q\nDELAY 25\nRELEASE q/)
+
+const wheel = await capture([[2, 1, 3, 254, 1], [2, 0, 0, 0, 0]])
+assert.match(wheel, /HOLD LEFTCLICK\nMOUSE_MOVE 3 -2\nMOUSE_SCROLL 1\nDELAY 25\nRELEASE LEFTCLICK/)
+assert.doesNotMatch(wheel, /HID_MOUSE/)
+
+for (const reports of [
+  [[1, 32, 4, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0]], // right Shift
+  [[1, 0, 0x59, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0]], // keypad
+  [[1, 15, 4, 0, 0, 0, 0, 0], [2, 1, 0, 0, 0]], // six combined holds
+]) {
+  const source = await capture(reports)
+  assert.match(source, /HID_KEYBOARD/)
+  assert.doesNotMatch(source, /^(HOLD|RELEASE) /m, 'unsupported input keeps the entire raw state sequence')
+}
+
+console.log('HID recording: BadUSB conversion, Core layout, timing, raw fallback, compact mouse and shared recording status passed')
