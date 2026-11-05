@@ -49,6 +49,9 @@ With MCP enabled, its `mcp.tool` extension point exposes nine tools under the
 `delete-script`, `validate-script`, `run-script`, `run-status`, `stop-run` and
 `continue-run`. MCP's plugin access policy controls their availability.
 This requires MCP with tool contributions and Core with MCP macro delegation.
+Tool titles and descriptions on the MCP settings page support English,
+Simplified Chinese and Traditional Chinese. MCP clients receive the canonical
+English descriptions and stable tool names.
 
 List or import a script, then pass its `id` and current `hash` to `run-script`.
 Import accepts standard base64 of the UTF-8 `.txt` bytes; download returns the

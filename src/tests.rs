@@ -87,6 +87,16 @@ fn mcp_tools_use_public_methods_without_exposing_operator_tickets() {
             .get(tool["method"].as_str().unwrap())
             .is_some());
         assert_eq!(tool["data"]["inputSchema"]["additionalProperties"], false);
+        let data = &tool["data"];
+        for locale in ["default", "zh", "zh-TW"] {
+            for (field, limit) in [("title", 256), ("description", 2048)] {
+                let text = data["i18n"][locale][field].as_str().unwrap();
+                assert!(!text.is_empty() && text.len() <= limit);
+                if locale == "default" {
+                    assert_eq!(text, data[field].as_str().unwrap());
+                }
+            }
+        }
         assert!(tool["data"]["inputSchema"]["properties"]
             .get("operator_ticket")
             .is_none());

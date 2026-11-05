@@ -130,6 +130,20 @@
           "properties": {},
           "required": [],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "List HID macros",
+            "description": "List saved HID macro scripts with IDs, content hashes, filenames, byte sizes and supported script commands. No HID input is sent."
+          },
+          "zh": {
+            "title": "列出 HID 宏",
+            "description": "列出已保存的 HID 宏脚本，包括 ID、内容哈希、文件名、字节数和支持的脚本指令。不会发送 HID 输入。"
+          },
+          "zh-TW": {
+            "title": "列出 HID 巨集",
+            "description": "列出已儲存的 HID 巨集指令碼，包括 ID、內容雜湊、檔名、位元組數和支援的指令碼命令。不會傳送 HID 輸入。"
+          }
         }
       }
     },
@@ -170,6 +184,20 @@
             "content"
           ],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "Import HID macro",
+            "description": "Save a UTF-8 Flipper BadUSB .txt script encoded as standard base64 (maximum 256 KiB decoded). Does not execute it. Existing filenames require replace=true; use expected_hash when editing to reject concurrent changes. Returns script metadata and device validation."
+          },
+          "zh": {
+            "title": "导入 HID 宏",
+            "description": "保存使用标准 base64 编码的 UTF-8 Flipper BadUSB .txt 脚本（解码后最多 256 KiB），不会执行。替换同名文件需设置 replace=true；编辑时可传入 expected_hash，防止覆盖其他修改。返回脚本信息和设备校验结果。"
+          },
+          "zh-TW": {
+            "title": "匯入 HID 巨集",
+            "description": "儲存使用標準 base64 編碼的 UTF-8 Flipper BadUSB .txt 指令碼（解碼後最多 256 KiB），不會執行。取代同名檔案需設定 replace=true；編輯時可傳入 expected_hash，防止覆蓋其他修改。傳回指令碼資訊和裝置驗證結果。"
+          }
         }
       }
     },
@@ -194,6 +222,20 @@
             "id"
           ],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "Download HID macro",
+            "description": "Read the exact saved macro bytes as standard base64 with the original filename. Script content may include credentials recorded by its owner."
+          },
+          "zh": {
+            "title": "导出 HID 宏",
+            "description": "读取已保存宏的原始字节，以标准 base64 编码返回，并保留原文件名。脚本可能包含录制时输入的凭据。"
+          },
+          "zh-TW": {
+            "title": "匯出 HID 巨集",
+            "description": "讀取已儲存巨集的原始位元組，以標準 base64 編碼傳回，並保留原檔名。指令碼可能包含錄製時輸入的憑證。"
+          }
         }
       }
     },
@@ -218,6 +260,20 @@
             "id"
           ],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "Delete HID macro",
+            "description": "Delete a saved macro by ID. An already running snapshot is unaffected."
+          },
+          "zh": {
+            "title": "删除 HID 宏",
+            "description": "按 ID 删除已保存的宏，已在运行的脚本副本不受影响。"
+          },
+          "zh-TW": {
+            "title": "刪除 HID 巨集",
+            "description": "依 ID 刪除已儲存的巨集，已在執行的指令碼副本不受影響。"
+          }
         }
       }
     },
@@ -247,6 +303,20 @@
             "id"
           ],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "Validate HID macro",
+            "description": "Check a saved macro against the current keyboard layout and HID capabilities without executing it. Supply the listed hash to reject replaced content."
+          },
+          "zh": {
+            "title": "校验 HID 宏",
+            "description": "根据当前键盘布局和 HID 能力检查已保存的宏，不会执行。传入列表中的 hash，可拒绝校验已被替换的内容。"
+          },
+          "zh-TW": {
+            "title": "驗證 HID 巨集",
+            "description": "依據目前鍵盤配置和 HID 能力檢查已儲存的巨集，不會執行。傳入清單中的 hash，可拒絕驗證已被取代的內容。"
+          }
         }
       }
     },
@@ -277,6 +347,20 @@
             "hash"
           ],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "Run HID macro",
+            "description": "Execute a saved macro once on the controlled computer. Requires its current ID and hash. Runs asynchronously on the device with exclusive HID control; use run-status, stop-run or continue-run. WAIT_FOR_BUTTON_PRESS pauses until continue-run. Closing the MCP connection does not stop playback. Core supplies execution authorization; do not supply an operator ticket."
+          },
+          "zh": {
+            "title": "执行 HID 宏",
+            "description": "在被控电脑上执行一次已保存的宏，需提供当前 ID 和 hash。脚本在设备上异步运行并独占 HID，可用 run-status、stop-run 或 continue-run 查询和控制。WAIT_FOR_BUTTON_PRESS 会暂停，直到调用 continue-run；断开 MCP 连接不会停止执行。执行授权由系统提供，无需传入 operator_ticket。"
+          },
+          "zh-TW": {
+            "title": "執行 HID 巨集",
+            "description": "在被控電腦上執行一次已儲存的巨集，需提供目前 ID 和 hash。指令碼在裝置上非同步執行並獨佔 HID，可用 run-status、stop-run 或 continue-run 查詢和控制。WAIT_FOR_BUTTON_PRESS 會暫停，直到呼叫 continue-run；中斷 MCP 連線不會停止執行。執行授權由系統提供，無需傳入 operator_ticket。"
+          }
         }
       }
     },
@@ -293,6 +377,20 @@
           "properties": {},
           "required": [],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "HID macro run status",
+            "description": "Read the current or last macro run, including run_id, state, progress and any execution error. States include idle, running, waiting-for-user, completed, cancelled and failed."
+          },
+          "zh": {
+            "title": "HID 宏运行状态",
+            "description": "读取当前或上一次宏运行的 run_id、状态、进度及执行错误。状态包括 idle（空闲）、running（运行中）、waiting-for-user（等待用户）、completed（已完成）、cancelled（已取消）和 failed（失败）。"
+          },
+          "zh-TW": {
+            "title": "HID 巨集執行狀態",
+            "description": "讀取目前或上一次巨集執行的 run_id、狀態、進度及執行錯誤。狀態包括 idle（閒置）、running（執行中）、waiting-for-user（等待使用者）、completed（已完成）、cancelled（已取消）和 failed（失敗）。"
+          }
         }
       }
     },
@@ -318,6 +416,20 @@
             "run_id"
           ],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "Stop HID macro",
+            "description": "Stop the current macro and release its HID control. Requires the current run_id to avoid stopping a newer run."
+          },
+          "zh": {
+            "title": "停止 HID 宏",
+            "description": "停止当前宏并释放 HID 控制权，需提供当前 run_id，以免停止后续新启动的任务。"
+          },
+          "zh-TW": {
+            "title": "停止 HID 巨集",
+            "description": "停止目前巨集並釋放 HID 控制權，需提供目前 run_id，以免停止後續新啟動的工作。"
+          }
         }
       }
     },
@@ -343,6 +455,20 @@
             "run_id"
           ],
           "additionalProperties": false
+        },
+        "i18n": {
+          "default": {
+            "title": "Continue HID macro",
+            "description": "Resume the current macro paused at WAIT_FOR_BUTTON_PRESS. Requires the current run_id to avoid resuming a newer run."
+          },
+          "zh": {
+            "title": "继续 HID 宏",
+            "description": "继续执行在 WAIT_FOR_BUTTON_PRESS 暂停的当前宏，需提供当前 run_id，以免继续其他新启动的任务。"
+          },
+          "zh-TW": {
+            "title": "繼續 HID 巨集",
+            "description": "繼續執行在 WAIT_FOR_BUTTON_PRESS 暫停的目前巨集，需提供目前 run_id，以免繼續其他新啟動的工作。"
+          }
         }
       }
     }
