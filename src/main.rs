@@ -1,6 +1,7 @@
 mod core;
 mod engine;
 mod parser;
+mod requests;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -83,7 +84,27 @@ fn worker_call(method: &str, request: &Value) -> Result<Value, String> {
     }
     Ok(response["result"].clone())
 }
+
+fn resolve_worker_status(root: &Path, result: Result<Value, String>) -> Result<Value, String> {
+    match result {
+        Ok(status) => Ok(status),
+        Err(error) => {
+            // The runner can finish after the controller's initial status read
+            // and close its socket before replying. Its persisted result wins.
+            let status = load_status(root)?;
+            if status.state != "running" && status.state != "waiting-for-user" {
+                return serde_json::to_value(status).map_err(|e| e.to_string());
+            }
+            if error.starts_with("macro worker unavailable:") {
+                return serde_json::to_value(interrupted(root)?).map_err(|e| e.to_string());
+            }
+            Err(error)
+        }
+    }
+}
+
 fn controller_method(root: &Path, method: &str, request: &Value) -> Result<Value, String> {
+    requests::validate(method, request)?;
     match method {
         "recording_layout" => {
             let core = core::Core::new()?;
@@ -103,13 +124,7 @@ fn controller_method(root: &Path, method: &str, request: &Value) -> Result<Value
             if queued_recent(root) {
                 return serde_json::to_value(status).map_err(|e| e.to_string());
             }
-            match worker_call(method, request) {
-                Ok(status) => Ok(status),
-                Err(error) if error.starts_with("macro worker unavailable:") => {
-                    serde_json::to_value(interrupted(root)?).map_err(|e| e.to_string())
-                }
-                Err(error) => Err(error),
-            }
+            resolve_worker_status(root, worker_call(method, request))
         }
         "list_scripts" => {
             let _lock = storage::Lock::acquire(root)?;
@@ -178,6 +193,7 @@ fn queue_run(root: &Path, request: &Value) -> Result<Status, String> {
 }
 
 fn queue_run_with_core(root: &Path, request: &Value, core: &core::Core) -> Result<Status, String> {
+    requests::validate("run_script", request)?;
     let _lock = storage::Lock::acquire(root)?;
     let mut previous = load_status(root)?;
     if (previous.state == "running" || previous.state == "waiting-for-user")

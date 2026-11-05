@@ -12,6 +12,90 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn status_poll_keeps_the_persisted_result_when_the_runner_exits_during_the_call() {
+    let d = Directory::new();
+    for state in ["completed", "cancelled", "failed"] {
+        let status = engine::Status { state: state.into(), run_id: "finished-run".into(), error: "terminal detail".into(), ..Default::default() };
+        storage::atomic(&d.0.join("last-run.json"), &serde_json::to_vec(&status).unwrap()).unwrap();
+        let result = crate::resolve_worker_status(&d.0, Err("EOF while parsing a value".into())).unwrap();
+        assert_eq!(result["state"], state);
+        assert_eq!(result["run_id"], "finished-run");
+        assert_eq!(result["error"], "terminal detail");
+    }
+    let status = engine::Status { state: "running".into(), ..Default::default() };
+    storage::atomic(&d.0.join("last-run.json"), &serde_json::to_vec(&status).unwrap()).unwrap();
+    assert!(crate::resolve_worker_status(&d.0, Err("invalid worker response".into())).is_err());
+}
+
+#[test]
+fn public_requests_reject_malformed_or_unscoped_actions_before_side_effects() {
+    let digest = "a".repeat(64);
+    for (method, request) in [
+        (
+            "import_script",
+            json!({"filename":"ok.txt", "content":"", "replace":"true"}),
+        ),
+        (
+            "import_script",
+            json!({"filename":"ok.txt", "content":"", "expected_hash":null}),
+        ),
+        ("delete_script", json!({"id":digest, "force":true})),
+        ("validate_script", json!({"id":digest, "hash":false})),
+        ("run_script", json!({"id":digest, "hash":digest})),
+        (
+            "run_script",
+            json!({"id":digest, "hash":"stale", "operator_ticket":"grant"}),
+        ),
+        ("stop_run", json!({})),
+        ("continue_run", json!({"run_id":null})),
+        ("run_status", json!([])),
+    ] {
+        assert!(
+            crate::requests::validate(method, &request).is_err(),
+            "{method}: {request}"
+        );
+    }
+    assert!(crate::requests::validate(
+        "run_script",
+        &json!({"id":digest,"hash":digest,"operator_ticket":"grant"})
+    )
+    .is_ok());
+    assert!(crate::requests::validate("stop_run", &json!({"run_id":"current"})).is_ok());
+    let d = Directory::new();
+    let core = MockCore::new(None);
+    let file = storage::import(&d.0, "safe.txt", b"REM original\n", false).unwrap();
+    assert!(
+        queue_run_with_core(&d.0, &json!({"id":file.id, "hash":file.hash}), &core.core).is_err()
+    );
+    assert!(!d.0.join("run-job.json").exists());
+    assert!(!d.0.join("last-run.json").exists());
+}
+
+#[test]
+fn mcp_tools_use_public_methods_without_exposing_operator_tickets() {
+    let manifest: Value = serde_json::from_str(include_str!("../manifest.json.in")).unwrap();
+    let tools = manifest["contributions"].as_array().unwrap();
+    assert_eq!(tools.len(), 9);
+    let mut ids = std::collections::HashSet::new();
+    for tool in tools {
+        assert_eq!(tool["point"], "mcp.tool");
+        assert_eq!(tool["version"], 1);
+        assert!(ids.insert(tool["id"].as_str().unwrap()));
+        assert!(manifest["methods"]
+            .get(tool["method"].as_str().unwrap())
+            .is_some());
+        assert_eq!(tool["data"]["inputSchema"]["additionalProperties"], false);
+        assert!(tool["data"]["inputSchema"]["properties"]
+            .get("operator_ticket")
+            .is_none());
+    }
+    for method in ["stop_run", "continue_run"] {
+        let tool = tools.iter().find(|tool| tool["method"] == method).unwrap();
+        assert_eq!(tool["data"]["inputSchema"]["required"], json!(["run_id"]));
+    }
+}
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {

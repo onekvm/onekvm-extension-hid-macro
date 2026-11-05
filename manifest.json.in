@@ -30,7 +30,15 @@
     "source": "lucide",
     "name": "keyboard"
   },
-  "page": {"title": "HID Macros", "renderer": "vue", "entrypoint": "web/page.js", "icon": {"source": "lucide", "name": "keyboard"}},
+  "page": {
+    "title": "HID Macros",
+    "renderer": "vue",
+    "entrypoint": "web/page.js",
+    "icon": {
+      "source": "lucide",
+      "name": "keyboard"
+    }
+  },
   "toolbox": {
     "items": [
       {
@@ -107,5 +115,236 @@
       "--health"
     ],
     "timeout_seconds": 5
-  }
+  },
+  "contributions": [
+    {
+      "point": "mcp.tool",
+      "id": "list-scripts",
+      "version": 1,
+      "method": "list_scripts",
+      "data": {
+        "title": "List HID macros",
+        "description": "List saved HID macro scripts with IDs, content hashes, filenames, byte sizes and supported script commands. No HID input is sent.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "point": "mcp.tool",
+      "id": "import-script",
+      "version": 1,
+      "method": "import_script",
+      "data": {
+        "title": "Import HID macro",
+        "description": "Save a UTF-8 Flipper BadUSB .txt script encoded as standard base64 (maximum 256 KiB decoded). Does not execute it. Existing filenames require replace=true; use expected_hash when editing to reject concurrent changes. Returns script metadata and device validation.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "filename": {
+              "type": "string",
+              "minLength": 5,
+              "maxLength": 255,
+              "description": "Plain .txt filename without directory separators."
+            },
+            "content": {
+              "type": "string",
+              "maxLength": 349528,
+              "description": "Standard base64 of the exact UTF-8 script bytes."
+            },
+            "replace": {
+              "type": "boolean",
+              "default": false
+            },
+            "expected_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256 value from list-scripts or import-script."
+            }
+          },
+          "required": [
+            "filename",
+            "content"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "point": "mcp.tool",
+      "id": "download-script",
+      "version": 1,
+      "method": "download_script",
+      "data": {
+        "title": "Download HID macro",
+        "description": "Read the exact saved macro bytes as standard base64 with the original filename. Script content may include credentials recorded by its owner.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "Saved script ID from list-scripts or import-script."
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "point": "mcp.tool",
+      "id": "delete-script",
+      "version": 1,
+      "method": "delete_script",
+      "data": {
+        "title": "Delete HID macro",
+        "description": "Delete a saved macro by ID. An already running snapshot is unaffected.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "Saved script ID from list-scripts or import-script."
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "point": "mcp.tool",
+      "id": "validate-script",
+      "version": 1,
+      "method": "validate_script",
+      "data": {
+        "title": "Validate HID macro",
+        "description": "Check a saved macro against the current keyboard layout and HID capabilities without executing it. Supply the listed hash to reject replaced content.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "Saved script ID from list-scripts or import-script."
+            },
+            "hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256 value from list-scripts or import-script."
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "point": "mcp.tool",
+      "id": "run-script",
+      "version": 1,
+      "method": "run_script",
+      "data": {
+        "title": "Run HID macro",
+        "description": "Execute a saved macro once on the controlled computer. Requires its current ID and hash. Runs asynchronously on the device with exclusive HID control; use run-status, stop-run or continue-run. WAIT_FOR_BUTTON_PRESS pauses until continue-run. Closing the MCP connection does not stop playback. Core supplies execution authorization; do not supply an operator ticket.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "Saved script ID from list-scripts or import-script."
+            },
+            "hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256 value from list-scripts or import-script."
+            }
+          },
+          "required": [
+            "id",
+            "hash"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "point": "mcp.tool",
+      "id": "run-status",
+      "version": 1,
+      "method": "run_status",
+      "data": {
+        "title": "HID macro run status",
+        "description": "Read the current or last macro run, including run_id, state, progress and any execution error. States include idle, running, waiting-for-user, completed, cancelled and failed.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "point": "mcp.tool",
+      "id": "stop-run",
+      "version": 1,
+      "method": "stop_run",
+      "data": {
+        "title": "Stop HID macro",
+        "description": "Stop the current macro and release its HID control. Requires the current run_id to avoid stopping a newer run.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "Current run_id from run-script or run-status; rejects a different run."
+            }
+          },
+          "required": [
+            "run_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "point": "mcp.tool",
+      "id": "continue-run",
+      "version": 1,
+      "method": "continue_run",
+      "data": {
+        "title": "Continue HID macro",
+        "description": "Resume the current macro paused at WAIT_FOR_BUTTON_PRESS. Requires the current run_id to avoid resuming a newer run.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "Current run_id from run-script or run-status; rejects a different run."
+            }
+          },
+          "required": [
+            "run_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
 }

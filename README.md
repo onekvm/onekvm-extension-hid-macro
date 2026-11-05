@@ -42,6 +42,28 @@ build with the `absolute_mouse`
 macro capability. Other BadUSB commands remain compatible with the Flipper
 baseline described below.
 
+## MCP
+
+With MCP enabled, its `mcp.tool` extension point exposes nine tools under the
+`hid-macro__` prefix: `list-scripts`, `import-script`, `download-script`,
+`delete-script`, `validate-script`, `run-script`, `run-status`, `stop-run` and
+`continue-run`. MCP's plugin access policy controls their availability.
+This requires MCP with tool contributions and Core with MCP macro delegation.
+
+List or import a script, then pass its `id` and current `hash` to `run-script`.
+Import accepts standard base64 of the UTF-8 `.txt` bytes; download returns the
+same encoding. Replacement must be explicit; `expected_hash` protects edits
+against concurrent changes. Scripts may contain recorded credentials.
+Validation sends no HID input. Running executes on the controlled computer with
+exclusive HID ownership and continues after the MCP connection closes. Poll
+`run-status` for progress and errors; pass the returned `run_id` to `stop-run`
+or `continue-run` (for `WAIT_FOR_BUTTON_PRESS`). A stale run ID is rejected.
+
+Core issues the one-use execution grant internally from the authenticated MCP
+service's `hid` and contribution authority. Clients never provide an operator
+ticket. Removing that authority ends playback through the existing watchdog;
+browser-initiated runs retain their logged-in operator checks.
+
 ## Runtime
 
 The UI and `onekvm-extension invoke` call a short-lived Controller. It queues a
