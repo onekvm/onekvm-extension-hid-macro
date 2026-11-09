@@ -118,7 +118,7 @@
   },
   "contributions": [
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "list-scripts",
       "version": 1,
       "method": "list_scripts",
@@ -148,7 +148,7 @@
       }
     },
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "import-script",
       "version": 1,
       "method": "import_script",
@@ -202,7 +202,7 @@
       }
     },
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "download-script",
       "version": 1,
       "method": "download_script",
@@ -240,7 +240,7 @@
       }
     },
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "delete-script",
       "version": 1,
       "method": "delete_script",
@@ -278,7 +278,7 @@
       }
     },
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "validate-script",
       "version": 1,
       "method": "validate_script",
@@ -321,7 +321,7 @@
       }
     },
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "run-script",
       "version": 1,
       "method": "run_script",
@@ -365,7 +365,7 @@
       }
     },
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "run-status",
       "version": 1,
       "method": "run_status",
@@ -395,7 +395,7 @@
       }
     },
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "stop-run",
       "version": 1,
       "method": "stop_run",
@@ -434,7 +434,7 @@
       }
     },
     {
-      "point": "mcp.tool",
+      "point": "extend.mcp",
       "id": "continue-run",
       "version": 1,
       "method": "continue_run",

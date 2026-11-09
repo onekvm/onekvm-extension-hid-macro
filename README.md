@@ -44,7 +44,7 @@ baseline described below.
 
 ## MCP
 
-With MCP enabled, its `mcp.tool` extension point exposes nine tools under the
+With MCP enabled, its `extend.mcp` extension point exposes nine tools under the
 `hid-macro__` prefix: `list-scripts`, `import-script`, `download-script`,
 `delete-script`, `validate-script`, `run-script`, `run-status`, `stop-run` and
 `continue-run`. MCP's plugin access policy controls their availability.

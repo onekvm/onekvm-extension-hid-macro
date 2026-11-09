@@ -80,7 +80,7 @@ fn mcp_tools_use_public_methods_without_exposing_operator_tickets() {
     assert_eq!(tools.len(), 9);
     let mut ids = std::collections::HashSet::new();
     for tool in tools {
-        assert_eq!(tool["point"], "mcp.tool");
+        assert_eq!(tool["point"], "extend.mcp");
         assert_eq!(tool["version"], 1);
         assert!(ids.insert(tool["id"].as_str().unwrap()));
         assert!(manifest["methods"]
