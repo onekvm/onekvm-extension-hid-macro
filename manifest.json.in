@@ -1,5 +1,5 @@
 {
-  "manifest_version": 1,
+  "manifest_version": 2,
   "id": "hid-macro",
   "version": "@VERSION@",
   "api_version": 2,
@@ -7,7 +7,7 @@
   "kind": "service",
   "author": "OneKVM",
   "entrypoint": "bin/onekvm-extension-hid-macro",
-  "permissions": [],
+  "permissions": ["storage-transaction-write"],
   "capabilities": [
     "hid"
   ],

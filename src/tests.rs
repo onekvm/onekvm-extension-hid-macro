@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
@@ -65,12 +65,17 @@ fn public_requests_reject_malformed_or_unscoped_actions_before_side_effects() {
     assert!(crate::requests::validate("stop_run", &json!({"run_id":"current"})).is_ok());
     let d = Directory::new();
     let core = MockCore::new(None);
-    let file = storage::import(&d.0, "safe.txt", b"REM original\n", false).unwrap();
-    assert!(
-        queue_run_with_core(&d.0, &json!({"id":file.id, "hash":file.hash}), &core.core).is_err()
-    );
-    assert!(!d.0.join("run-job.json").exists());
-    assert!(!d.0.join("last-run.json").exists());
+    let runtime = Directory::new();
+    let file = import(&d.0, "safe.txt", b"REM original\n", false).unwrap();
+    assert!(queue_run_with_core(
+        &d.0,
+        &runtime.0,
+        &json!({"id":file.id, "hash":file.hash}),
+        &core.core
+    )
+    .is_err());
+    assert!(!runtime.0.join("run-job.json").exists());
+    assert!(!runtime.0.join("last-run.json").exists());
 }
 
 #[test]
@@ -203,13 +208,15 @@ fn recorded_hid_reports_preserve_keyboard_and_mouse_states() {
 fn queued_run_keeps_its_script_snapshot_without_an_idle_worker() {
     let d = Directory::new();
     let core = MockCore::new(None);
-    let file = storage::import(&d.0, "macro.txt", b"REM original\n", false).unwrap();
+    let runtime = Directory::new();
+    let file = import(&d.0, "macro.txt", b"REM original\n", false).unwrap();
     let request = json!({"id": file.id, "hash": file.hash, "operator_ticket": "test-ticket"});
-    let status = queue_run_with_core(&d.0, &request, &core.core).unwrap();
+    let status = queue_run_with_core(&d.0, &runtime.0, &request, &core.core).unwrap();
     assert_eq!(status.state, "running");
-    assert!(queue_run_with_core(&d.0, &request, &core.core).is_err());
-    storage::import(&d.0, "macro.txt", b"REM replacement\n", true).unwrap();
-    let job: Value = serde_json::from_slice(&fs::read(d.0.join("run-job.json")).unwrap()).unwrap();
+    assert!(queue_run_with_core(&d.0, &runtime.0, &request, &core.core).is_err());
+    import(&d.0, "macro.txt", b"REM replacement\n", true).unwrap();
+    let job: Value =
+        serde_json::from_slice(&fs::read(runtime.0.join("run-job.json")).unwrap()).unwrap();
     let source = base64::engine::general_purpose::STANDARD
         .decode(job["source"].as_str().unwrap())
         .unwrap();
@@ -221,13 +228,13 @@ fn queued_run_keeps_its_script_snapshot_without_an_idle_worker() {
 fn storage_preserves_original_and_checks_replacement_hash_and_symlinks() {
     let d = Directory::new();
     let original = b"\tREM\r\n\r\nSTRING ab";
-    let first = storage::import(&d.0, "original.txt", original, false).unwrap();
+    let first = import(&d.0, "original.txt", original, false).unwrap();
     assert_eq!(
         storage::read(&d.0, &first.id, Some(&first.hash)).unwrap().1,
         original
     );
-    assert!(storage::import(&d.0, "original.txt", b"F13\n", false).is_err());
-    let replaced = storage::import(&d.0, "original.txt", b"F13\n", true).unwrap();
+    assert!(import(&d.0, "original.txt", b"F13\n", false).is_err());
+    let replaced = import(&d.0, "original.txt", b"F13\n", true).unwrap();
     assert_eq!(replaced.id, first.id);
     assert!(storage::read(&d.0, &first.id, Some(&first.hash))
         .err()
@@ -245,18 +252,18 @@ fn storage_preserves_original_and_checks_replacement_hash_and_symlinks() {
         .unwrap()
         .contains("regular"));
     for name in ["../outside.txt", "bad.bin", "bad\0.txt"] {
-        assert!(storage::import(&d.0, name, b"REM\n", false).is_err());
+        assert!(import(&d.0, name, b"REM\n", false).is_err());
     }
 }
 
 #[test]
 fn storage_enforces_byte_and_quantity_limits() {
     let d = Directory::new();
-    assert!(storage::import(&d.0, "empty.txt", b"", false).is_err());
-    assert!(storage::import(&d.0, &format!("{}.txt", "a".repeat(252)), b"REM\n", false).is_err());
+    assert!(import(&d.0, "empty.txt", b"", false).is_err());
+    assert!(import(&d.0, &format!("{}.txt", "a".repeat(252)), b"REM\n", false).is_err());
     let max = format!("REM {}", "a".repeat(storage::MAX_BYTES - 4));
-    storage::import(&d.0, "max.txt", max.as_bytes(), false).unwrap();
-    assert!(storage::import(
+    import(&d.0, "max.txt", max.as_bytes(), false).unwrap();
+    assert!(import(
         &d.0,
         "large.txt",
         &vec![b'a'; storage::MAX_BYTES + 1],
@@ -264,13 +271,31 @@ fn storage_enforces_byte_and_quantity_limits() {
     )
     .is_err());
     for i in 1..storage::MAX_SCRIPTS {
-        storage::import(&d.0, &format!("file-{i}.txt"), b"REM\n", false).unwrap();
+        import(&d.0, &format!("file-{i}.txt"), b"REM\n", false).unwrap();
     }
-    assert!(storage::import(&d.0, "overflow.txt", b"REM\n", false)
+    assert!(import(&d.0, "overflow.txt", b"REM\n", false)
         .err()
         .unwrap()
         .contains("128"));
-    storage::import(&d.0, "file-1.txt", b"REM replacement\n", true).unwrap();
+    import(&d.0, "file-1.txt", b"REM replacement\n", true).unwrap();
+}
+
+#[test]
+fn failed_script_publication_keeps_the_library_intact() {
+    let d = Directory::new();
+    assert!(storage::list(&d.0).unwrap().is_empty());
+    let directory = d.0.join("scripts");
+    assert!(!directory.exists());
+    let original = import(&d.0, "original.txt", b"REM original\r\n", false).unwrap();
+    let bytes = b"REM new\n";
+    let (new, _) = storage::prepare_import(&d.0, "new.txt", bytes, false, None).unwrap();
+    let id = storage::digest(b"new.txt");
+    let metadata = directory.join(format!("{id}.json"));
+    fs::create_dir(&metadata).unwrap();
+    assert!(new.save(&d.0, bytes).is_err());
+    fs::remove_dir(&metadata).unwrap();
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
+    assert_eq!(storage::read(&d.0, &original.id, None).unwrap().1, b"REM original\r\n");
 }
 
 type Calls = Arc<Mutex<Vec<(String, Value, Instant)>>>;
@@ -550,4 +575,14 @@ fn standard_recording_replays_key_holds_drag_and_wheel_without_stuck_state() {
     assert!(reports.iter().any(|(r, _)| r["buttons"] == 1 && r["wheel"] == 1));
     assert_eq!(reports.last().unwrap().0["buttons"], 0);
     assert_eq!(core.releases(), 1);
+}
+
+fn import(
+    root: &Path,
+    name: &str,
+    bytes: &[u8],
+    replace: bool,
+) -> Result<storage::ScriptFile, String> {
+    let (prepared, _) = storage::prepare_import(root, name, bytes, replace, None)?;
+    prepared.save(root, bytes)
 }

@@ -81,11 +81,13 @@ limit while executing.
 The host's auxiliary supervisor can remain running while the extension is
 enabled; it is separate from the macro worker.
 
-Files and the last run result use `$ONEKVM_EXTENSION_DATA`; the active-run socket
-uses `$ONEKVM_EXTENSION_SOCKET`. Missing variables fail explicitly. Up to 128
-files, 256 KiB each, UTF-8 text, safe `.txt` filenames. Original bytes are stored
-with SHA-256 metadata and atomic replacement. No extension keyboard-layout
-files, direct `/dev/hidg*` access or extra device permissions are used.
+Scripts use `$ONEKVM_EXTENSION_DATA` and survive reboot. Listing, downloading
+and validating scripts work with userdata mounted read-only. Imports,
+replacements and deletions use the host's short userdata write transaction.
+The active-run socket, queued job, run status and lock use
+`$ONEKVM_EXTENSION_SOCKET`. Run status resets on reboot. Up to 128 files can
+be saved, each up to 256 KiB of UTF-8 text with a safe `.txt` filename. Original
+bytes are stored with SHA-256 metadata and atomic replacement.
 
 Core snapshots the existing `keyboard.layout`, character reports and capabilities
 for every execution. Unmapped characters or missing capabilities fail before

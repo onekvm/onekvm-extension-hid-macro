@@ -1,47 +1,95 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const MAX_BYTES: usize = 256 * 1024;
 pub const MAX_SCRIPTS: usize = 128;
+const USERDATA_WRITE_SOCKET: &str = "/run/onekvm/extension-userdata-write.sock";
+
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
+
 pub fn data_dir() -> Result<PathBuf, String> {
-    let value =
-        std::env::var("ONEKVM_EXTENSION_DATA").map_err(|_| "ONEKVM_EXTENSION_DATA is required")?;
-    if value.is_empty() || !Path::new(&value).is_absolute() {
-        return Err("invalid extension data directory".into());
-    }
-    Ok(PathBuf::from(value))
+    directory_env("ONEKVM_EXTENSION_DATA")
 }
-pub fn socket_path() -> Result<PathBuf, String> {
-    let value = std::env::var("ONEKVM_EXTENSION_SOCKET")
-        .map_err(|_| "ONEKVM_EXTENSION_SOCKET is required")?;
-    if value.is_empty() || !Path::new(&value).is_absolute() {
-        return Err("invalid extension socket directory".into());
-    }
-    fs::create_dir_all(&value).map_err(|e| e.to_string())?;
-    Ok(Path::new(&value).join("macro.sock"))
+
+pub fn runtime_dir() -> Result<PathBuf, String> {
+    directory_env("ONEKVM_EXTENSION_SOCKET")
 }
-pub fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path.parent().ok_or("file parent is required")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let tmp = parent.join(format!(
-        ".{}.{}-{}.tmp",
-        path.file_name()
-            .ok_or("filename is required")?
-            .to_string_lossy(),
+
+fn directory_env(key: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(std::env::var_os(key).ok_or_else(|| format!("{key} is required"))?);
+    if !path.is_absolute() {
+        return Err(format!("{key} must be an absolute path"));
+    }
+    Ok(path)
+}
+
+pub fn write_userdata<T>(operation: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    fn reply(socket: &mut impl BufRead) -> io::Result<()> {
+        let mut line = Vec::new();
+        socket.take(256).read_until(b'\n', &mut line)?;
+        if line == b"ok\n" {
+            return Ok(());
+        }
+        if line.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "broker closed the connection",
+            ));
+        }
+        Err(io::Error::other(
+            String::from_utf8_lossy(&line).trim_end().to_owned(),
+        ))
+    }
+
+    let mut socket = UnixStream::connect(USERDATA_WRITE_SOCKET)
+        .map_err(|err| format!("connect to userdata write service: {err}"))?;
+    socket
+        .set_read_timeout(Some(Duration::from_secs(16)))
+        .map_err(|err| err.to_string())?;
+    socket
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .map_err(|err| err.to_string())?;
+    socket
+        .write_all(b"W")
+        .map_err(|err| format!("request userdata write window: {err}"))?;
+    let mut socket = BufReader::new(socket);
+    reply(&mut socket).map_err(|err| format!("acquire userdata write window: {err}"))?;
+
+    let result = operation();
+    let release = socket
+        .get_ref()
+        .shutdown(Shutdown::Write)
+        .and_then(|()| reply(&mut socket));
+    match (result, release) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(err)) => Err(format!("confirm userdata write: {err}")),
+        (Err(error), Err(err)) => Err(format!("{error}. Release userdata write window: {err}")),
+    }
+}
+
+fn temporary_path(path: &Path) -> PathBuf {
+    path.with_extension(format!(
+        "{}-{}.tmp",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
+            .unwrap_or_default()
             .as_nanos()
-    ));
+    ))
+}
+
+pub fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = temporary_path(path);
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -51,10 +99,7 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let result = (|| {
         file.write_all(bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
-        fs::rename(&tmp, path).map_err(|e| e.to_string())?;
-        File::open(parent)
-            .and_then(|file| file.sync_all())
-            .map_err(|e| e.to_string())
+        fs::rename(&tmp, path).map_err(|e| e.to_string())
     })();
     if result.is_err() {
         let _ = fs::remove_file(tmp);
@@ -64,7 +109,6 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 pub struct Lock(File);
 impl Lock {
     pub fn acquire(root: &Path) -> Result<Self, String> {
-        fs::create_dir_all(root).map_err(|e| e.to_string())?;
         let file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -138,12 +182,11 @@ fn regular(path: &Path) -> Result<(), String> {
 }
 pub fn list(root: &Path) -> Result<Vec<ScriptFile>, String> {
     let directory = root.join("scripts");
-    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    if !fs::symlink_metadata(&directory)
-        .map_err(|e| e.to_string())?
-        .is_dir()
-    {
-        return Err("scripts must be a real directory".into());
+    match fs::symlink_metadata(&directory) {
+        Ok(info) if info.is_dir() => (),
+        Ok(_) => return Err("scripts must be a real directory".into()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.to_string()),
     }
     let mut files = Vec::new();
     for entry in fs::read_dir(&directory).map_err(|e| e.to_string())? {
@@ -185,29 +228,117 @@ pub fn read(
     if expected_hash.is_some_and(|hash| hash != meta.hash) {
         return Err("script was replaced; refresh the list before running".into());
     }
-    let path = root.join("scripts").join(format!("{id}-{}.txt", meta.hash));
+    let bytes = read_content(root, &meta)?;
+    Ok((meta, bytes))
+}
+
+fn content_path(directory: &Path, meta: &ScriptFile) -> PathBuf {
+    directory.join(format!("{}-{}.txt", meta.id, meta.hash))
+}
+
+fn read_content(root: &Path, meta: &ScriptFile) -> Result<Vec<u8>, String> {
+    let path = content_path(&root.join("scripts"), meta);
     regular(&path)?;
     let bytes = read_bounded(&path, MAX_BYTES)?;
     if bytes.len() != meta.bytes || digest(&bytes) != meta.hash {
         return Err("script content does not match its metadata".into());
     }
-    Ok((meta, bytes))
+    Ok(bytes)
 }
-pub fn import(root: &Path, name: &str, bytes: &[u8], replace: bool) -> Result<ScriptFile, String> {
+
+pub struct Import {
+    file: ScriptFile,
+    previous: Option<ScriptFile>,
+}
+
+impl Import {
+    pub fn save(self, root: &Path, bytes: &[u8]) -> Result<ScriptFile, String> {
+        let directory = root.join("scripts");
+        fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        let directory_fd = File::open(&directory).map_err(|e| e.to_string())?;
+        let metadata = directory.join(format!("{}.json", self.file.id));
+        let encoded = serde_json::to_vec(&self.file).map_err(|e| e.to_string())?;
+        let previous = self.previous.as_ref();
+        let backup = previous.map(|_| temporary_path(&metadata));
+        if let Some(backup) = &backup {
+            fs::hard_link(&metadata, backup).map_err(|e| e.to_string())?;
+        }
+        let content = content_path(&directory, &self.file);
+        let same_hash = previous.is_some_and(|script| script.hash == self.file.hash);
+        let mut published = false;
+        let result = (|| {
+            atomic(&content, bytes)?;
+            // Make the content durable before publishing metadata that refers to it.
+            directory_fd.sync_all().map_err(|e| e.to_string())?;
+            atomic(&metadata, &encoded)?;
+            published = true;
+            directory_fd.sync_all().map_err(|e| e.to_string())
+        })();
+        if let Err(error) = result {
+            if published {
+                let restore = match &backup {
+                    Some(backup) => fs::rename(backup, &metadata),
+                    None => fs::remove_file(&metadata),
+                };
+                if let Err(restore) = restore.and_then(|()| directory_fd.sync_all()) {
+                    return Err(format!("{error}. Restore script metadata: {restore}"));
+                }
+            }
+            if !same_hash {
+                cleanup(&content);
+            }
+            if let Some(backup) = backup {
+                cleanup(&backup);
+            }
+            return Err(error);
+        }
+        if let Some(backup) = backup {
+            cleanup(&backup);
+        }
+        if let Some(previous) = self.previous.filter(|p| p.hash != self.file.hash) {
+            cleanup(&content_path(&directory, &previous));
+        }
+        Ok(self.file)
+    }
+
+    pub fn save_userdata(self, root: &Path, bytes: &[u8]) -> Result<ScriptFile, String> {
+        if self.previous.as_ref().is_some_and(|previous| {
+            previous.hash == self.file.hash
+                && read_content(root, previous).is_ok_and(|old| old == bytes)
+        }) {
+            return Ok(self.file);
+        }
+        write_userdata(|| self.save(root, bytes))
+    }
+}
+
+pub fn prepare_import(
+    root: &Path,
+    name: &str,
+    bytes: &[u8],
+    replace: bool,
+    expected_hash: Option<&str>,
+) -> Result<(Import, crate::parser::Script), String> {
     if !filename(name) {
         return Err("filename must be a plain .txt name with at most 255 bytes".into());
     }
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err("script must contain 1 to 262144 bytes".into());
     }
-    crate::parser::parse(name, bytes)?;
+    let script = crate::parser::parse(name, bytes)?;
     let files = list(root)?;
     let id = digest(name.as_bytes());
-    let previous = files.iter().find(|file| file.id == id);
+    let stored_count = files.len();
+    let previous = files.into_iter().find(|file| file.id == id);
+    if let Some(expected) = expected_hash {
+        if previous.as_ref().map(|file| file.hash.as_str()) != Some(expected) {
+            return Err("script changed while editing; reload before saving".into());
+        }
+    }
     if previous.is_some() && !replace {
         return Err("a script with this filename exists; choose Replace explicitly".into());
     }
-    if previous.is_none() && files.len() >= MAX_SCRIPTS {
+    if previous.is_none() && stored_count >= MAX_SCRIPTS {
         return Err("at most 128 scripts may be stored".into());
     }
     let file = ScriptFile {
@@ -216,24 +347,33 @@ pub fn import(root: &Path, name: &str, bytes: &[u8], replace: bool) -> Result<Sc
         hash: digest(bytes),
         bytes: bytes.len(),
     };
-    let directory = root.join("scripts");
-    atomic(
-        &directory.join(format!("{}-{}.txt", file.id, file.hash)),
-        bytes,
-    )?;
-    atomic(
-        &directory.join(format!("{}.json", file.id)),
-        &serde_json::to_vec(&file).map_err(|e| e.to_string())?,
-    )?;
-    if let Some(previous) = previous.filter(|p| p.hash != file.hash) {
-        let _ = fs::remove_file(directory.join(format!("{}-{}.txt", previous.id, previous.hash)));
-    }
-    Ok(file)
+    Ok((Import { file, previous }, script))
 }
-pub fn delete(root: &Path, id: &str) -> Result<(), String> {
-    let (meta, _) = read(root, id, None)?;
+
+pub fn delete(root: &Path, meta: &ScriptFile) -> Result<(), String> {
     let directory = root.join("scripts");
-    fs::remove_file(directory.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(directory.join(format!("{id}-{}.txt", meta.hash)));
+    let directory_fd = File::open(&directory).map_err(|err| err.to_string())?;
+    let metadata = directory.join(format!("{}.json", meta.id));
+    let tombstone = temporary_path(&metadata);
+    fs::rename(&metadata, &tombstone).map_err(|err| err.to_string())?;
+    // A reboot must not expose metadata pointing at content we have removed.
+    let result = directory_fd
+        .sync_all()
+        .and_then(|()| fs::remove_file(content_path(&directory, meta)));
+    if let Err(err) = result {
+        return match fs::rename(&tombstone, &metadata).and_then(|()| directory_fd.sync_all()) {
+            Ok(()) => Err(err.to_string()),
+            Err(restore) => Err(format!("{err}. Restore script metadata: {restore}")),
+        };
+    }
+    cleanup(&tombstone);
     Ok(())
+}
+
+fn cleanup(path: &Path) {
+    if let Err(err) = fs::remove_file(path) {
+        if err.kind() != io::ErrorKind::NotFound {
+            eprintln!("remove unused script storage entry: {err}");
+        }
+    }
 }

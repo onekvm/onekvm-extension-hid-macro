@@ -24,13 +24,14 @@ fn field<'a>(request: &'a Value, name: &str) -> Result<&'a str, String> {
 }
 fn load_status(root: &Path) -> Result<Status, String> {
     let path = root.join("last-run.json");
-    if !path.exists() {
-        return Ok(Status {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Status {
             state: "idle".into(),
             ..Status::default()
-        });
+        }),
+        Err(err) => Err(err.to_string()),
     }
-    serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 fn interrupted(root: &Path) -> Result<Status, String> {
     let mut state = load_status(root)?;
@@ -53,7 +54,7 @@ fn queued_recent(root: &Path) -> bool {
         .is_some_and(|elapsed| elapsed < Duration::from_secs(30))
 }
 fn worker_call(method: &str, request: &Value) -> Result<Value, String> {
-    let path = storage::socket_path()?;
+    let path = storage::runtime_dir()?.join("macro.sock");
     let deadline = std::time::Instant::now() + Duration::from_secs(1);
     let mut stream = loop {
         match UnixStream::connect(&path) {
@@ -103,7 +104,12 @@ fn resolve_worker_status(root: &Path, result: Result<Value, String>) -> Result<V
     }
 }
 
-fn controller_method(root: &Path, method: &str, request: &Value) -> Result<Value, String> {
+fn controller_method(
+    root: &Path,
+    runtime: &Path,
+    method: &str,
+    request: &Value,
+) -> Result<Value, String> {
     requests::validate(method, request)?;
     match method {
         "recording_layout" => {
@@ -117,40 +123,38 @@ fn controller_method(root: &Path, method: &str, request: &Value) -> Result<Value
         }
         "stop_run" | "continue_run" => worker_call(method, request),
         "run_status" => {
-            let status = load_status(root)?;
+            let _lock = storage::Lock::acquire(runtime)?;
+            let status = load_status(runtime)?;
             if status.state != "running" && status.state != "waiting-for-user" {
                 return serde_json::to_value(status).map_err(|e| e.to_string());
             }
-            if queued_recent(root) {
+            if queued_recent(runtime) {
                 return serde_json::to_value(status).map_err(|e| e.to_string());
             }
-            resolve_worker_status(root, worker_call(method, request))
+            resolve_worker_status(runtime, worker_call(method, request))
         }
         "list_scripts" => {
-            let _lock = storage::Lock::acquire(root)?;
+            let _lock = storage::Lock::acquire(runtime)?;
             Ok(json!({"scripts": storage::list(root)?, "compatibility": parser::COMPATIBILITY}))
         }
         "import_script" => {
-            let _lock = storage::Lock::acquire(root)?;
             let name = field(request, "filename")?;
             let encoded = field(request, "content")?;
-            if encoded.len() > (storage::MAX_BYTES * 4 / 3 + 4) {
-                return Err("script exceeds upload size limit".into());
-            }
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(encoded)
                 .map_err(|_| "invalid script base64")?;
             let replace = request["replace"].as_bool().unwrap_or(false);
-            if let Some(expected_hash) = request["expected_hash"].as_str() {
-                let current = storage::list(root)?
-                    .into_iter()
-                    .find(|script| script.filename == name);
-                if current.as_ref().map(|script| script.hash.as_str()) != Some(expected_hash) {
-                    return Err("script changed while editing; reload before saving".into());
-                }
-            }
-            let file = storage::import(root, name, &bytes, replace)?;
-            let parsed = parser::parse(name, &bytes)?;
+            let (file, parsed) = {
+                let _lock = storage::Lock::acquire(runtime)?;
+                let (prepared, parsed) = storage::prepare_import(
+                    root,
+                    name,
+                    &bytes,
+                    replace,
+                    request["expected_hash"].as_str(),
+                )?;
+                (prepared.save_userdata(root, &bytes)?, parsed)
+            };
             let checked = core::Core::new()
                 .and_then(|core| engine::prepare(&core, &parsed, false, ""))
                 .and_then(|snapshot| {
@@ -162,21 +166,23 @@ fn controller_method(root: &Path, method: &str, request: &Value) -> Result<Value
             )
         }
         "download_script" => {
-            let _lock = storage::Lock::acquire(root)?;
+            let _lock = storage::Lock::acquire(runtime)?;
             let (file, bytes) = storage::read(root, field(request, "id")?, None)?;
             Ok(
                 json!({"filename": file.filename, "content": base64::engine::general_purpose::STANDARD.encode(bytes)}),
             )
         }
         "delete_script" => {
-            let _lock = storage::Lock::acquire(root)?;
-            storage::delete(root, field(request, "id")?)?;
+            let _lock = storage::Lock::acquire(runtime)?;
+            let (file, _) = storage::read(root, field(request, "id")?, None)?;
+            storage::write_userdata(|| storage::delete(root, &file))?;
             Ok(json!({"status": "ok"}))
         }
         "validate_script" => {
-            let _lock = storage::Lock::acquire(root)?;
-            let (file, bytes) =
-                storage::read(root, field(request, "id")?, request["hash"].as_str())?;
+            let (file, bytes) = {
+                let _lock = storage::Lock::acquire(runtime)?;
+                storage::read(root, field(request, "id")?, request["hash"].as_str())?
+            };
             let script = parser::parse(&file.filename, &bytes)?;
             let snapshot = engine::prepare(&core::Core::new()?, &script, false, "")?;
             engine::validate(&script, &snapshot, &file.filename)?;
@@ -188,19 +194,24 @@ fn controller_method(root: &Path, method: &str, request: &Value) -> Result<Value
     }
 }
 
-fn queue_run(root: &Path, request: &Value) -> Result<Status, String> {
-    queue_run_with_core(root, request, &core::Core::new()?)
+fn queue_run(root: &Path, runtime: &Path, request: &Value) -> Result<Status, String> {
+    queue_run_with_core(root, runtime, request, &core::Core::new()?)
 }
 
-fn queue_run_with_core(root: &Path, request: &Value, core: &core::Core) -> Result<Status, String> {
+fn queue_run_with_core(
+    root: &Path,
+    runtime: &Path,
+    request: &Value,
+    core: &core::Core,
+) -> Result<Status, String> {
     requests::validate("run_script", request)?;
-    let _lock = storage::Lock::acquire(root)?;
-    let mut previous = load_status(root)?;
+    let _lock = storage::Lock::acquire(runtime)?;
+    let mut previous = load_status(runtime)?;
     if (previous.state == "running" || previous.state == "waiting-for-user")
-        && !queued_recent(root)
+        && !queued_recent(runtime)
         && worker_call("run_status", &Value::Null).is_err()
     {
-        previous = interrupted(root)?;
+        previous = interrupted(runtime)?;
     }
     if previous.state == "running" || previous.state == "waiting-for-user" {
         return Err("another macro is running".into());
@@ -228,7 +239,7 @@ fn queue_run_with_core(root: &Path, request: &Value, core: &core::Core) -> Resul
         ..Status::default()
     };
     storage::atomic(
-        &root.join("run-job.json"),
+        &runtime.join("run-job.json"),
         &serde_json::to_vec(&json!({
             "run_id": run_id, "source": base64::engine::general_purpose::STANDARD.encode(bytes),
             "operator_ticket": field(request, "operator_ticket")?,
@@ -236,10 +247,10 @@ fn queue_run_with_core(root: &Path, request: &Value, core: &core::Core) -> Resul
         .map_err(|e| e.to_string())?,
     )?;
     if let Err(error) = storage::atomic(
-        &root.join("last-run.json"),
+        &runtime.join("last-run.json"),
         &serde_json::to_vec(&status).map_err(|e| e.to_string())?,
     ) {
-        let _ = fs::remove_file(root.join("run-job.json"));
+        let _ = fs::remove_file(runtime.join("run-job.json"));
         return Err(error);
     }
     Ok(status)
@@ -247,26 +258,28 @@ fn queue_run_with_core(root: &Path, request: &Value, core: &core::Core) -> Resul
 
 fn controller(event: Value) -> Result<Value, String> {
     let root = storage::data_dir()?;
-    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let runtime = storage::runtime_dir()?;
     if event["type"] == "invoke" || event["event"] == "invoke" {
         if event["method"] == "run_script" {
-            let status = queue_run(&root, &event["request"])?;
+            let status = queue_run(&root, &runtime, &event["request"])?;
             return Ok(json!({"actions": [
                     {"type": "remove", "name": "run"},
                     {"type": "ensure", "name": "run", "command": ["bin/onekvm-extension-hid-macro", "--run-job"], "restart": "no"}
                 ], "response": status}));
         }
-        let response = controller_method(&root, field(&event, "method")?, &event["request"])?;
+        let response =
+            controller_method(&root, &runtime, field(&event, "method")?, &event["request"])?;
         return Ok(json!({"actions": [], "response": response}));
     }
     if event["enabled"] != true {
+        let _lock = storage::Lock::acquire(&runtime)?;
         let _ = worker_call("stop_run", &json!({}));
-        let mut state = load_status(&root)?;
+        let mut state = load_status(&runtime)?;
         if state.state == "running" || state.state == "waiting-for-user" {
             state.state = "cancelled".into();
             state.error = "Extension disabled".into();
             storage::atomic(
-                &root.join("last-run.json"),
+                &runtime.join("last-run.json"),
                 &serde_json::to_vec(&state).map_err(|e| e.to_string())?,
             )?;
         }
@@ -312,7 +325,7 @@ fn dispatch_worker(
     }
 }
 fn run_job() -> Result<(), String> {
-    let root = storage::data_dir()?;
+    let root = storage::runtime_dir()?;
     let job_path = root.join("run-job.json");
     let mut bound_socket = None;
     let mut claimed_run_id = None;
@@ -341,7 +354,7 @@ fn run_job() -> Result<(), String> {
         if let Err(error) = engine::validate(&script, &snapshot, &status.filename) {
             return Err(error);
         }
-        let path = storage::socket_path()?;
+        let path = root.join("macro.sock");
         if UnixStream::connect(&path).is_ok() {
             return Err("another macro run is active".into());
         }
